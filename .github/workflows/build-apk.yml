@@ -37,7 +37,9 @@ jobs:
         run: |
           set -euo pipefail
           ZIP_FILE=""
-          if [ -f "desapega-plus-atualizado.zip" ]; then
+          if [ -f "desapega-plus-atualizado-corrigido.zip" ]; then
+            ZIP_FILE="desapega-plus-atualizado-corrigido.zip"
+          elif [ -f "desapega-plus-atualizado.zip" ]; then
             ZIP_FILE="desapega-plus-atualizado.zip"
           elif [ -f "desapega-plus-corrigido.zip" ]; then
             ZIP_FILE="desapega-plus-corrigido.zip"
@@ -50,6 +52,8 @@ jobs:
               exit 1
             fi
           fi
+          echo "Validando arquivo ZIP: $ZIP_FILE"
+          unzip -t "$ZIP_FILE"
           mkdir -p extracted
           unzip -q "$ZIP_FILE" -d extracted
           PUBSPEC="$(find extracted -name pubspec.yaml -type f -print -quit)"
