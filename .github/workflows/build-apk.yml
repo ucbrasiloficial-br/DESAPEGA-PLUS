@@ -39,9 +39,11 @@ jobs:
           set -euo pipefail
           mkdir -p /tmp/desapega-source
           cp -a lib /tmp/desapega-source/
+          cp -a test /tmp/desapega-source/
           cp pubspec.yaml /tmp/desapega-source/
           flutter create . --platforms=android --org br.com.desapegaplus --project-name desapega_plus --overwrite
           cp -a /tmp/desapega-source/lib .
+          cp -a /tmp/desapega-source/test .
           cp /tmp/desapega-source/pubspec.yaml .
 
       - name: Resolver dependências
