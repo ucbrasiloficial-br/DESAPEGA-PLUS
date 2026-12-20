@@ -62,6 +62,7 @@ jobs:
           cp -a "$PROJECT_DIR"/. .
           test -f pubspec.yaml
           test -f lib/main.dart
+          rm -rf extracted
 
       - name: Gerar estrutura Android
         shell: bash
