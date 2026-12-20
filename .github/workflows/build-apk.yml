@@ -1,0 +1,62 @@
+name: Desapega+ Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'desapega-plus.zip'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Preparar Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Extrair projeto na raiz (se enviado como ZIP)
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f desapega-plus.zip ]; then
+            unzip -o desapega-plus.zip -d .
+          fi
+          test -f pubspec.yaml
+          test -f lib/main.dart
+
+      - name: Gerar estrutura Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/desapega-source
+          cp -a lib /tmp/desapega-source/
+          cp pubspec.yaml /tmp/desapega-source/
+          flutter create . --platforms=android --org br.com.desapegaplus --project-name desapega_plus --overwrite
+          cp -a /tmp/desapega-source/lib .
+          cp /tmp/desapega-source/pubspec.yaml .
+
+      - name: Resolver dependências
+        run: flutter pub get
+
+      - name: Analisar projeto
+        run: flutter analyze --no-pub
+
+      - name: Compilar APK release
+        run: flutter build apk --release
+
+      - name: Disponibilizar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: desapega-plus-android
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
