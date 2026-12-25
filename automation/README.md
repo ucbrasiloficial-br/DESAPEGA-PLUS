@@ -1,0 +1,1 @@
+Arquivo de acionamento da automação de extração e compilação do Desapega+.
