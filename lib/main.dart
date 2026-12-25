@@ -159,21 +159,31 @@ class _EmailAuthScreenState extends State<EmailAuthScreen> {
 
   Future<void> _saveUserProfile(User user, {String? fallbackName}) async {
     final profileRef = FirebaseFirestore.instance.collection('users').doc(user.uid);
-    final snapshot = await profileRef.get();
     final displayName = (user.displayName ?? fallbackName ?? '').trim();
+    final createdAt = user.metadata.creationTime ?? DateTime.now();
     final data = <String, dynamic>{
       'uid': user.uid,
       'name': displayName,
       'email': user.email,
       'photoUrl': user.photoURL,
+      'createdAt': Timestamp.fromDate(createdAt),
       'updatedAt': FieldValue.serverTimestamp(),
+      'accountType': 'user',
+      'isProfileComplete': false,
     };
-    if (!snapshot.exists) {
-      data['createdAt'] = FieldValue.serverTimestamp();
-      data['accountType'] = 'user';
-      data['isProfileComplete'] = false;
+
+    // Retry transient Firestore outages with exponential backoff.
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        await profileRef.set(data, SetOptions(merge: true));
+        return;
+      } on FirebaseException catch (e) {
+        final transient = e.code == 'unavailable' ||
+            e.code == 'deadline-exceeded' || e.code == 'aborted';
+        if (!transient || attempt == 2) rethrow;
+        await Future<void>.delayed(Duration(seconds: 1 << attempt));
+      }
     }
-    await profileRef.set(data, SetOptions(merge: true));
   }
 
   Future<void> _submit() async {
@@ -189,11 +199,24 @@ class _EmailAuthScreenState extends State<EmailAuthScreen> {
         await auth.signInWithEmailAndPassword(email: _email.text.trim(), password: _password.text);
       }
       final signedInUser = auth.currentUser;
+      String? profileWarning;
       if (signedInUser != null) {
-        await _saveUserProfile(signedInUser, fallbackName: _register ? _name.text.trim() : null);
+        try {
+          await _saveUserProfile(signedInUser,
+              fallbackName: _register ? _name.text.trim() : null);
+        } on FirebaseException catch (e) {
+          debugPrint('Falha ao sincronizar perfil no Firestore: ${e.code} - ${e.message}');
+          profileWarning = 'Conta autenticada, mas não foi possível sincronizar o perfil. Verifique sua conexão e tente novamente.';
+        }
       }
       if (!mounted) return;
       Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const AppShell()), (_) => false);
+      if (profileWarning != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(profileWarning!)));
+        });
+      }
     } on FirebaseAuthException catch (e) {
       if (mounted) setState(() => _error = _friendlyError(e));
     } on FirebaseException catch (e) {
