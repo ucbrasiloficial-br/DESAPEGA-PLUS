@@ -584,11 +584,21 @@ class _SellPageState extends State<SellPage> {
       return;
     }
 
-    setState(() { busy = true; uploadStatus = 'Preparando anúncio...'; });
+    var stage = 'verificação da conexão com o Firestore';
+    setState(() { busy = true; uploadStatus = 'Verificando conexão...'; });
     try {
-      final doc = FirebaseFirestore.instance.collection('listings').doc();
+      final firestore = FirebaseFirestore.instance;
+      // Testa a leitura antes de enviar fotos. Como a regra de leitura de
+      // anúncios deve ser pública, isso identifica banco/regras/rede antes
+      // de iniciar uploads que poderiam ficar órfãos no Cloudinary.
+      await firestore.collection('listings').limit(1).get()
+          .timeout(const Duration(seconds: 15));
+
+      stage = 'preparação do anúncio';
+      final doc = firestore.collection('listings').doc();
       final urls = <String>[];
       for (var i = 0; i < photos.length; i++) {
+        stage = 'envio da foto ${i + 1}';
         if (mounted) setState(() => uploadStatus = 'Enviando foto ${i + 1} de ${photos.length}...');
         final request = http.MultipartRequest(
           'POST',
@@ -617,6 +627,7 @@ class _SellPageState extends State<SellPage> {
         urls.add(secureUrl);
       }
 
+      stage = 'gravação dos dados do anúncio no Firestore';
       if (mounted) setState(() => uploadStatus = 'Salvando anúncio...');
       final sellerName = user.displayName ?? user.email?.split('@').first ?? 'Usuário';
       final data = <String, dynamic>{
@@ -636,7 +647,7 @@ class _SellPageState extends State<SellPage> {
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       };
-      await doc.set(data).timeout(const Duration(seconds: 25));
+      await doc.set(data).timeout(const Duration(seconds: 60));
 
       final item = Listing(
         title.text.trim(), 'R\$ ${amount.toStringAsFixed(2).replaceAll('.', ',')}',
@@ -649,11 +660,14 @@ class _SellPageState extends State<SellPage> {
       title.clear(); price.clear(); description.clear(); location.clear();
       setState(() { photos.clear(); uploadStatus = ''; });
     } on TimeoutException {
-      if (mounted) messenger.showSnackBar(const SnackBar(
-        content: Text('A operação demorou demais. Verifique a internet e tente publicar novamente.')));
-    } on FirebaseException catch (e) {
       if (mounted) messenger.showSnackBar(SnackBar(
-        content: Text('Firestore (${e.code}): ${e.message ?? 'Não foi possível salvar o anúncio.'}')));
+        duration: const Duration(seconds: 12),
+        content: Text('Tempo esgotado durante: $stage. Nenhum novo envio foi iniciado. Verifique a conexão e tente novamente.')));
+    } on FirebaseException catch (e) {
+      debugPrint('Falha Firebase durante $stage: ${e.code} - ${e.message}');
+      if (mounted) messenger.showSnackBar(SnackBar(
+        duration: const Duration(seconds: 12),
+        content: Text('Falha em $stage [${e.code}]: ${e.message ?? 'Sem detalhes retornados pelo Firebase.'}')));
     } catch (e) {
       if (mounted) messenger.showSnackBar(SnackBar(
         content: Text('Não foi possível publicar: $e')));
