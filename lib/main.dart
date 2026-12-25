@@ -591,8 +591,11 @@ class _SellPageState extends State<SellPage> {
       // Testa a leitura antes de enviar fotos. Como a regra de leitura de
       // anúncios deve ser pública, isso identifica banco/regras/rede antes
       // de iniciar uploads que poderiam ficar órfãos no Cloudinary.
-      await firestore.collection('listings').limit(1).get()
-          .timeout(const Duration(seconds: 15));
+      // Garante que o teste consulte o servidor, não apenas o cache local.
+      await firestore.enableNetwork().timeout(const Duration(seconds: 10));
+      await firestore.collection('listings').limit(1)
+          .get(const GetOptions(source: Source.server))
+          .timeout(const Duration(seconds: 20));
 
       stage = 'preparação do anúncio';
       final doc = firestore.collection('listings').doc();
@@ -647,7 +650,7 @@ class _SellPageState extends State<SellPage> {
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       };
-      await doc.set(data).timeout(const Duration(seconds: 60));
+      await doc.set(data).timeout(const Duration(seconds: 25));
 
       final item = Listing(
         title.text.trim(), 'R\$ ${amount.toStringAsFixed(2).replaceAll('.', ',')}',
