@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart';
+import 'package:image_picker/image_picker.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -324,10 +327,12 @@ class _EmailAuthScreenState extends State<EmailAuthScreen> {
 
 class Listing {
   Listing(this.title, this.price, this.category, this.location, this.emoji, this.bg,
-      {this.isNew = false, this.condition = 'Seminovo', this.description = 'Produto bem cuidado, conservado e pronto para ganhar uma nova história.', this.seller = 'Mariana Alves', this.negotiable = true, this.delivery = 'Combinar com vendedor'});
+      {this.isNew = false, this.condition = 'Seminovo', this.description = 'Produto bem cuidado, conservado e pronto para ganhar uma nova história.', this.seller = 'Mariana Alves', this.negotiable = true, this.delivery = 'Combinar com vendedor', this.imageUrls = const [], this.id});
   final String title, price, category, location, emoji, condition, description, seller, delivery;
   final Color bg;
   final bool isNew, negotiable;
+  final List<String> imageUrls;
+  final String? id;
 }
 
 final listings = <Listing>[
@@ -450,7 +455,7 @@ class ProductCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => InkWell(onTap: () => showModalBottomSheet(context: context, isScrollControlled: true, backgroundColor: Colors.white, builder: (_) => ProductDetails(item: item)), borderRadius: BorderRadius.circular(20), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Expanded(child: Stack(children: [
-      Container(width: double.infinity, decoration: BoxDecoration(color: item.bg, borderRadius: BorderRadius.circular(19)), child: Center(child: Text(item.emoji, style: const TextStyle(fontSize: 65)))),
+      Container(width: double.infinity, decoration: BoxDecoration(color: item.bg, borderRadius: BorderRadius.circular(19)), clipBehavior: Clip.antiAlias, child: item.imageUrls.isNotEmpty ? Image.network(item.imageUrls.first, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Center(child: Text(item.emoji, style: const TextStyle(fontSize: 65)))) : Center(child: Text(item.emoji, style: const TextStyle(fontSize: 65)))),
       if (item.isNew) Positioned(left: 9, top: 9, child: Container(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5), decoration: BoxDecoration(color: mint, borderRadius: BorderRadius.circular(20)), child: const Text('NOVO', style: TextStyle(fontSize: 8, fontWeight: FontWeight.w900, color: Color(0xFF347C58))))),
       Positioned(right: 8, top: 8, child: InkWell(onTap: onLike, child: CircleAvatar(radius: 16, backgroundColor: Colors.white.withValues(alpha: .92), child: Icon(liked ? Icons.favorite : Icons.favorite_border, size: 17, color: liked ? Colors.pink : ink)))),
     ])),
@@ -526,32 +531,176 @@ class _ExplorePageState extends State<ExplorePage> {
 double _price(String value) => double.tryParse(value.replaceAll('R\$', '').replaceAll('.', '').replaceAll(',', '.').trim()) ?? 0;
 
 class SellPage extends StatefulWidget {
-  const SellPage({super.key, required this.onPublish}); final ValueChanged<Listing> onPublish;
+  const SellPage({super.key, required this.onPublish});
+  final ValueChanged<Listing> onPublish;
   @override State<SellPage> createState() => _SellPageState();
 }
 class _SellPageState extends State<SellPage> {
-  final title = TextEditingController(), price = TextEditingController(), description = TextEditingController();
-  String category = 'Moda'; String condition = 'Usado'; bool negotiable = true;
-  @override void dispose() { title.dispose(); price.dispose(); description.dispose(); super.dispose(); }
+  final title = TextEditingController(), price = TextEditingController(),
+      description = TextEditingController(), location = TextEditingController();
+  final picker = ImagePicker();
+  final List<XFile> photos = [];
+  String category = 'Moda', condition = 'Usado';
+  bool negotiable = true, busy = false;
+
+  @override void dispose() {
+    title.dispose(); price.dispose(); description.dispose(); location.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickPhotos() async {
+    try {
+      final selected = await picker.pickMultiImage(imageQuality: 82, maxWidth: 1800);
+      if (!mounted || selected.isEmpty) return;
+      setState(() {
+        photos
+          ..clear()
+          ..addAll(selected.take(5));
+      });
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Não foi possível selecionar as fotos: $e')));
+    }
+  }
+
+  Future<void> _publish() async {
+    final user = FirebaseAuth.instance.currentUser;
+    final amount = _price(price.text);
+    if (user == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Entre na sua conta para publicar um anúncio.')));
+      return;
+    }
+    if (title.text.trim().isEmpty || amount <= 0 || location.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Informe título, preço válido e cidade.')));
+      return;
+    }
+    if (photos.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Adicione pelo menos uma foto do produto.')));
+      return;
+    }
+
+    setState(() => busy = true);
+    try {
+      final doc = FirebaseFirestore.instance.collection('listings').doc();
+      final urls = <String>[];
+      for (var i = 0; i < photos.length; i++) {
+        final file = File(photos[i].path);
+        final ref = FirebaseStorage.instance.ref(
+          'listing_images/${user.uid}/${doc.id}_$i.jpg');
+        final task = await ref.putFile(
+          file, SettableMetadata(contentType: 'image/jpeg'));
+        urls.add(await task.ref.getDownloadURL());
+      }
+
+      final data = <String, dynamic>{
+        'id': doc.id,
+        'sellerId': user.uid,
+        'sellerName': user.displayName ?? user.email?.split('@').first ?? 'Usuário',
+        'sellerEmail': user.email,
+        'title': title.text.trim(),
+        'price': amount,
+        'category': category,
+        'condition': condition,
+        'description': description.text.trim(),
+        'location': location.text.trim(),
+        'negotiable': negotiable,
+        'imageUrls': urls,
+        'status': 'active',
+        'createdAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
+      };
+      await doc.set(data);
+
+      final item = Listing(
+        title.text.trim(), 'R\$ ${amount.toStringAsFixed(2).replaceAll('.', ',')}',
+        category, location.text.trim(), '✨', lilac,
+        isNew: condition == 'Novo', condition: condition,
+        description: description.text.trim(), seller: data['sellerName'] as String,
+        negotiable: negotiable, imageUrls: urls, id: doc.id);
+      widget.onPublish(item);
+      title.clear(); price.clear(); description.clear(); location.clear();
+      setState(() => photos.clear());
+    } on FirebaseException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Firebase (${e.code}): ${e.message ?? 'Verifique Firestore e Storage.'}')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Não foi possível publicar: $e')));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => SafeArea(child: ListView(padding: const EdgeInsets.all(20), children: [
-    const Text('Anuncie seu desapego', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: ink)),
-    const SizedBox(height: 6), const Text('Seu próximo ciclo começa com uma publicação.', style: TextStyle(color: muted)),
-    const SizedBox(height: 20),
-    Container(height: 145, decoration: BoxDecoration(color: lilac, borderRadius: BorderRadius.circular(22), border: Border.all(color: const Color(0xFFDCCBFA))), child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(Icons.add_a_photo_outlined, size: 36, color: purple), SizedBox(height: 8), Text('Adicionar fotos do produto', style: TextStyle(color: ink, fontWeight: FontWeight.bold)), Text('Upload de imagens será conectado ao serviço de armazenamento', style: TextStyle(color: muted, fontSize: 10))])),
-    const SizedBox(height: 18), const _FieldLabel('Título do anúncio'), TextField(controller: title, decoration: const InputDecoration(hintText: 'Ex.: Bolsa em ótimo estado')),
-    const SizedBox(height: 14), const _FieldLabel('Preço (R\$)'), TextField(controller: price, keyboardType: TextInputType.number, decoration: const InputDecoration(hintText: 'Ex.: 79,90')),
-    const SizedBox(height: 14), const _FieldLabel('Categoria'), DropdownButtonFormField<String>(initialValue: category, items: ['Moda','Bolsas','Calçados','Eletrônicos','Casa','Acessórios'].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(), onChanged: (v) => setState(() => category = v ?? 'Moda')),
-    const SizedBox(height: 14), const _FieldLabel('Estado do produto'), Wrap(spacing: 8, children: ['Novo','Seminovo','Usado'].map((e) => ChoiceChip(label: Text(e), selected: condition == e, onSelected: (_) => setState(() => condition = e))).toList()),
-    SwitchListTile(contentPadding: EdgeInsets.zero, value: negotiable, activeThumbColor: purple, title: const Text('Aceito propostas', style: TextStyle(color: ink, fontWeight: FontWeight.w600, fontSize: 13)), onChanged: (v) => setState(() => negotiable = v)),
-    const SizedBox(height: 8), const _FieldLabel('Descrição'), TextField(controller: description, maxLines: 4, decoration: const InputDecoration(hintText: 'Conte detalhes importantes sobre o item...')),
-    const SizedBox(height: 22), SizedBox(height: 54, child: FilledButton(onPressed: () {
-      if (title.text.trim().isEmpty || price.text.trim().isEmpty) { ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Informe o título e o preço.'))); return; }
-      final normalized = price.text.trim().replaceAll('R\$', '').trim();
-      widget.onPublish(Listing(title.text.trim(), 'R\$ $normalized', category, 'Sua cidade', '✨', lilac, isNew: condition == 'Novo', condition: condition, description: description.text.trim().isEmpty ? 'Descrição não informada.' : description.text.trim(), seller: 'Você', negotiable: negotiable));
-      title.clear(); price.clear(); description.clear();
-    }, child: const Text('Publicar anúncio', style: TextStyle(fontWeight: FontWeight.bold)))),
-  ]));
+  Widget build(BuildContext context) => SafeArea(child: ListView(
+    padding: const EdgeInsets.all(20), children: [
+      const Text('Anuncie seu desapego', style: TextStyle(fontSize: 23, fontWeight: FontWeight.w900, color: ink)),
+      const SizedBox(height: 6),
+      const Text('Publique seu produto para que outras pessoas encontrem.', style: TextStyle(color: muted)),
+      const SizedBox(height: 20),
+      InkWell(
+        onTap: busy ? null : _pickPhotos,
+        borderRadius: BorderRadius.circular(22),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(color: lilac, borderRadius: BorderRadius.circular(22),
+            border: Border.all(color: const Color(0xFFDCCBFA))),
+          child: Column(children: [
+            if (photos.isEmpty) const SizedBox(height: 90, child: Column(
+              mainAxisAlignment: MainAxisAlignment.center, children: [
+                Icon(Icons.add_a_photo_outlined, size: 36, color: purple),
+                SizedBox(height: 8),
+                Text('Adicionar fotos do produto', style: TextStyle(color: ink, fontWeight: FontWeight.bold)),
+                Text('Escolha até 5 fotos', style: TextStyle(color: muted, fontSize: 11)),
+              ]))
+            else SizedBox(height: 112, child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: photos.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (_, i) => ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: Image.file(File(photos[i].path), width: 112, height: 112, fit: BoxFit.cover))),
+            ),
+            TextButton.icon(onPressed: busy ? null : _pickPhotos,
+              icon: const Icon(Icons.photo_library_outlined),
+              label: Text(photos.isEmpty ? 'Selecionar fotos' : 'Trocar fotos')),
+          ]),
+        ),
+      ),
+      const SizedBox(height: 18),
+      const _FieldLabel('Título do anúncio'),
+      TextField(controller: title, decoration: const InputDecoration(hintText: 'Ex.: Bolsa em ótimo estado')),
+      const SizedBox(height: 14),
+      const _FieldLabel('Preço (R\$)'),
+      TextField(controller: price, keyboardType: const TextInputType.numberWithOptions(decimal: true), decoration: const InputDecoration(hintText: 'Ex.: 79,90')),
+      const SizedBox(height: 14),
+      const _FieldLabel('Categoria'),
+      DropdownButtonFormField<String>(initialValue: category,
+        items: ['Moda','Bolsas','Calçados','Eletrônicos','Casa','Acessórios'].map((e) => DropdownMenuItem(value: e, child: Text(e))).toList(),
+        onChanged: busy ? null : (v) => setState(() => category = v ?? 'Moda')),
+      const SizedBox(height: 14),
+      const _FieldLabel('Estado do produto'),
+      Wrap(spacing: 8, children: ['Novo','Seminovo','Usado'].map((e) => ChoiceChip(
+        label: Text(e), selected: condition == e,
+        onSelected: busy ? null : (_) => setState(() => condition = e))).toList()),
+      SwitchListTile(contentPadding: EdgeInsets.zero, value: negotiable,
+        activeThumbColor: purple, title: const Text('Aceito propostas', style: TextStyle(color: ink, fontWeight: FontWeight.w600, fontSize: 13)),
+        onChanged: busy ? null : (v) => setState(() => negotiable = v)),
+      const SizedBox(height: 8),
+      const _FieldLabel('Cidade / Estado'),
+      TextField(controller: location, decoration: const InputDecoration(hintText: 'Ex.: Sobral, CE')),
+      const SizedBox(height: 14),
+      const _FieldLabel('Descrição'),
+      TextField(controller: description, maxLines: 4, decoration: const InputDecoration(hintText: 'Conte detalhes importantes sobre o item...')),
+      const SizedBox(height: 22),
+      SizedBox(height: 54, child: FilledButton(
+        onPressed: busy ? null : _publish,
+        child: busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+          : const Text('Publicar anúncio', style: TextStyle(fontWeight: FontWeight.bold)))),
+    ]));
 }
 class _FieldLabel extends StatelessWidget {
   const _FieldLabel(this.text); final String text;
