@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -156,6 +157,25 @@ class _EmailAuthScreenState extends State<EmailAuthScreen> {
     }
   }
 
+  Future<void> _saveUserProfile(User user, {String? fallbackName}) async {
+    final profileRef = FirebaseFirestore.instance.collection('users').doc(user.uid);
+    final snapshot = await profileRef.get();
+    final displayName = (user.displayName ?? fallbackName ?? '').trim();
+    final data = <String, dynamic>{
+      'uid': user.uid,
+      'name': displayName,
+      'email': user.email,
+      'photoUrl': user.photoURL,
+      'updatedAt': FieldValue.serverTimestamp(),
+    };
+    if (!snapshot.exists) {
+      data['createdAt'] = FieldValue.serverTimestamp();
+      data['accountType'] = 'user';
+      data['isProfileComplete'] = false;
+    }
+    await profileRef.set(data, SetOptions(merge: true));
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() { _busy = true; _error = null; });
@@ -167,6 +187,10 @@ class _EmailAuthScreenState extends State<EmailAuthScreen> {
         await credential.user?.updateDisplayName(_name.text.trim());
       } else {
         await auth.signInWithEmailAndPassword(email: _email.text.trim(), password: _password.text);
+      }
+      final signedInUser = auth.currentUser;
+      if (signedInUser != null) {
+        await _saveUserProfile(signedInUser, fallbackName: _register ? _name.text.trim() : null);
       }
       if (!mounted) return;
       Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const AppShell()), (_) => false);
