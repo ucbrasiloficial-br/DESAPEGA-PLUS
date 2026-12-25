@@ -1,7 +1,19 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 
-void main() => runApp(const DesapegaApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: const FirebaseOptions(
+      apiKey: 'AIzaSyApI8OkU_BtyziMdBDOksyAuIXml480U3w',
+      appId: '1:555920490618:android:054995e1525bfa0a437bc3',
+      messagingSenderId: '555920490618',
+      projectId: 'desapega-plus-f9366',
+      storageBucket: 'desapega-plus-f9366.firebasestorage.app',
+    ));
+  runApp(const DesapegaApp());
+}
 
 const ink = Color(0xFF29213D);
 const purple = Color(0xFF9255E8);
@@ -84,21 +96,166 @@ Widget _orb(double size, Color color) => Container(width: size, height: size, de
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({super.key});
   @override
-  Widget build(BuildContext context) => Scaffold(body: SafeArea(child: Padding(padding: const EdgeInsets.all(26), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-    const Spacer(),
-    Center(child: Container(width: 170, height: 170, decoration: BoxDecoration(color: lilac, borderRadius: BorderRadius.circular(52)), child: const Icon(Icons.shopping_bag_rounded, size: 92, color: purple))),
-    const SizedBox(height: 34),
-    const Text('Coisas incríveis\nmerecem uma\nsegunda história.', style: TextStyle(fontSize: 34, height: 1.12, fontWeight: FontWeight.w900, color: ink, letterSpacing: -1.2)),
-    const SizedBox(height: 14),
-    const Text('Descubra achados especiais, conheça pessoas e dê um novo destino ao que você não usa mais.', style: TextStyle(color: muted, fontSize: 15, height: 1.5)),
-    const Spacer(),
-    SizedBox(width: double.infinity, height: 56, child: FilledButton(onPressed: () => Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AppShell())), child: const Text('Entrar como visitante', style: TextStyle(fontWeight: FontWeight.bold)))),
-    const SizedBox(height: 12),
-    SizedBox(width: double.infinity, height: 54, child: OutlinedButton.icon(onPressed: () => _info(context, 'Acesso Google', 'A autenticação Google precisa ser conectada ao Firebase para funcionar com uma conta real.'), icon: const Icon(Icons.g_mobiledata_rounded), label: const Text('Continuar com Google'))),
-    const SizedBox(height: 18),
-    const Center(child: Text('Ao continuar, você concorda com nossos Termos e Política de Privacidade.', textAlign: TextAlign.center, style: TextStyle(fontSize: 10, color: muted))),
-    const SizedBox(height: 10),
-  ]))));
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(child: Padding(
+      padding: const EdgeInsets.all(26),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Spacer(),
+        Center(child: Container(width: 154, height: 154,
+          decoration: BoxDecoration(color: lilac, borderRadius: BorderRadius.circular(48)),
+          child: const Icon(Icons.shopping_bag_rounded, size: 82, color: purple))),
+        const SizedBox(height: 30),
+        const Text('Coisas incríveis\\nmerecem uma\\nsegunda história.',
+          style: TextStyle(fontSize: 33, height: 1.12, fontWeight: FontWeight.w900, color: ink, letterSpacing: -1.1)),
+        const SizedBox(height: 14),
+        const Text('Entre na sua conta ou crie seu cadastro para anunciar, conversar e encontrar novos achados.',
+          style: TextStyle(color: muted, fontSize: 15, height: 1.5)),
+        const Spacer(),
+        SizedBox(width: double.infinity, height: 56, child: FilledButton(
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const EmailAuthScreen())),
+          child: const Text('Entrar com e-mail', style: TextStyle(fontWeight: FontWeight.bold)))),
+        const SizedBox(height: 12),
+        SizedBox(width: double.infinity, height: 54, child: OutlinedButton(
+          onPressed: () => Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const AppShell())),
+          child: const Text('Entrar como visitante'))),
+        const SizedBox(height: 18),
+        const Center(child: Text('Ao continuar, você concorda com nossos Termos e Política de Privacidade.',
+          textAlign: TextAlign.center, style: TextStyle(fontSize: 10, color: muted))),
+        const SizedBox(height: 10),
+      ]),
+    )),
+  );
+}
+
+class EmailAuthScreen extends StatefulWidget {
+  const EmailAuthScreen({super.key});
+  @override
+  State<EmailAuthScreen> createState() => _EmailAuthScreenState();
+}
+
+class _EmailAuthScreenState extends State<EmailAuthScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  bool _register = false;
+  bool _busy = false;
+  bool _hidePassword = true;
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose(); _email.dispose(); _password.dispose();
+    super.dispose();
+  }
+
+  String _friendlyError(FirebaseAuthException e) {
+    switch (e.code) {
+      case 'invalid-email': return 'Digite um endereço de e-mail válido.';
+      case 'user-not-found':
+      case 'wrong-password':
+      case 'invalid-credential': return 'E-mail ou senha incorretos.';
+      case 'email-already-in-use': return 'Este e-mail já possui cadastro. Entre na sua conta.';
+      case 'weak-password': return 'A senha precisa ter pelo menos 6 caracteres.';
+      case 'too-many-requests': return 'Muitas tentativas. Aguarde um pouco e tente novamente.';
+      case 'network-request-failed': return 'Sem conexão. Verifique sua internet.';
+      case 'operation-not-allowed': return 'Ative o provedor E-mail/senha no Firebase Authentication.';
+      default: return e.message ?? 'Não foi possível concluir. Tente novamente.';
+    }
+  }
+
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() { _busy = true; _error = null; });
+    try {
+      final auth = FirebaseAuth.instance;
+      if (_register) {
+        final credential = await auth.createUserWithEmailAndPassword(
+          email: _email.text.trim(), password: _password.text);
+        await credential.user?.updateDisplayName(_name.text.trim());
+      } else {
+        await auth.signInWithEmailAndPassword(
+          email: _email.text.trim(), password: _password.text);
+      }
+      if (!mounted) return;
+      Navigator.pushAndRemoveUntil(context,
+        MaterialPageRoute(builder: (_) => const AppShell()), (_) => false);
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() => _error = _friendlyError(e));
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Ocorreu um erro inesperado. Tente novamente.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _resetPassword() async {
+    final email = _email.text.trim();
+    if (email.isEmpty || !email.contains('@')) {
+      setState(() => _error = 'Digite seu e-mail acima para receber o link de recuperação.');
+      return;
+    }
+    setState(() { _busy = true; _error = null; });
+    try {
+      await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Link de recuperação enviado para seu e-mail.')));
+    } on FirebaseAuthException catch (e) {
+      if (mounted) setState(() => _error = _friendlyError(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Sua conta')),
+    body: SafeArea(child: Center(child: SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Form(key: _formKey, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Container(width: 76, height: 76, alignment: Alignment.center,
+          decoration: BoxDecoration(color: lilac, borderRadius: BorderRadius.circular(24)),
+          child: const Icon(Icons.lock_outline_rounded, color: purple, size: 38)),
+        const SizedBox(height: 22),
+        Text(_register ? 'Crie sua conta' : 'Bem-vinda de volta',
+          style: const TextStyle(fontSize: 29, fontWeight: FontWeight.w900, color: ink)),
+        const SizedBox(height: 8),
+        Text(_register ? 'Cadastre-se para fazer parte do Desapega+.' : 'Acesse sua conta para continuar.',
+          style: const TextStyle(color: muted, fontSize: 14)),
+        const SizedBox(height: 26),
+        if (_register) ...[
+          TextFormField(controller: _name, textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(prefixIcon: Icon(Icons.person_outline), labelText: 'Nome completo'),
+            validator: (v) => (v == null || v.trim().length < 2) ? 'Informe seu nome.' : null),
+          const SizedBox(height: 14),
+        ],
+        TextFormField(controller: _email, keyboardType: TextInputType.emailAddress,
+          autofillHints: const [AutofillHints.email],
+          decoration: const InputDecoration(prefixIcon: Icon(Icons.email_outlined), labelText: 'E-mail'),
+          validator: (v) => (v == null || !v.trim().contains('@')) ? 'Informe um e-mail válido.' : null),
+        const SizedBox(height: 14),
+        TextFormField(controller: _password, obscureText: _hidePassword,
+          decoration: InputDecoration(prefixIcon: const Icon(Icons.lock_outline), labelText: 'Senha',
+            suffixIcon: IconButton(icon: Icon(_hidePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+              onPressed: () => setState(() => _hidePassword = !_hidePassword))),
+          validator: (v) => (v == null || v.length < 6) ? 'A senha deve ter pelo menos 6 caracteres.' : null),
+        if (!_register) Align(alignment: Alignment.centerRight,
+          child: TextButton(onPressed: _busy ? null : _resetPassword, child: const Text('Esqueci minha senha'))),
+        if (_error != null) ...[
+          const SizedBox(height: 8),
+          Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 13)),
+        ],
+        const SizedBox(height: 18),
+        SizedBox(height: 54, child: FilledButton(
+          onPressed: _busy ? null : _submit,
+          child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+            : Text(_register ? 'Criar cadastro' : 'Entrar', style: const TextStyle(fontWeight: FontWeight.bold)))),
+        const SizedBox(height: 12),
+        TextButton(onPressed: _busy ? null : () => setState(() { _register = !_register; _error = null; }),
+          child: Text(_register ? 'Já tenho uma conta · Entrar' : 'Ainda não tem conta? Criar cadastro')),
+      ])),
+    ))),
+  );
 }
 
 class Listing {
