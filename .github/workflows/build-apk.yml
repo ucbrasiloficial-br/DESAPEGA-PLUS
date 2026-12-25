@@ -32,52 +32,13 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Localizar e extrair projeto ZIP
+      - name: Usar código versionado do repositório
         shell: bash
         run: |
           set -euo pipefail
-          ZIP_FILE=""
-          if [ -f "desapega-plus-atualizado-corrigido.zip" ]; then
-            ZIP_FILE="desapega-plus-atualizado-corrigido.zip"
-          elif [ -f "desapega-plus-atualizado.zip" ]; then
-            ZIP_FILE="desapega-plus-atualizado.zip"
-          elif [ -f "desapega-plus-corrigido.zip" ]; then
-            ZIP_FILE="desapega-plus-corrigido.zip"
-          elif [ -f "desapega-plus.zip" ]; then
-            ZIP_FILE="desapega-plus.zip"
-          else
-            mapfile -t ZIPS < <(find . -maxdepth 1 -type f -name '*.zip')
-            if [ "${#ZIPS[@]}" -eq 1 ]; then ZIP_FILE="${ZIPS[0]}"; else
-              echo "ZIP do projeto não encontrado ou existem vários ZIPs na raiz."
-              exit 1
-            fi
-          fi
-          echo "Validando arquivo ZIP: $ZIP_FILE"
-          unzip -t "$ZIP_FILE"
-          mkdir -p extracted
-          unzip -q "$ZIP_FILE" -d extracted
-          PUBSPEC="$(find extracted -name pubspec.yaml -type f -print -quit)"
-          if [ -z "$PUBSPEC" ]; then echo "pubspec.yaml não encontrado."; exit 1; fi
-          PROJECT_DIR="$(dirname "$PUBSPEC")"
-          cp -a "$PROJECT_DIR"/. .
           test -f pubspec.yaml
           test -f lib/main.dart
-          rm -rf extracted
-
-      - name: Salvar código Flutter extraído no repositório
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git reset -- '*.zip' '.github/workflows/build-apk.yml'
-          if git diff --cached --quiet; then
-            echo "Nenhuma alteração de código para salvar."
-          else
-            git commit -m "chore: extrair projeto Flutter para a raiz"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
-          fi
+          echo "Usando diretamente os arquivos versionados; nenhum ZIP antigo será extraído."
 
       - name: Gerar estrutura Android
         shell: bash
