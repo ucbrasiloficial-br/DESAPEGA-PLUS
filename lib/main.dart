@@ -105,7 +105,7 @@ class WelcomeScreen extends StatelessWidget {
           decoration: BoxDecoration(color: lilac, borderRadius: BorderRadius.circular(48)),
           child: const Icon(Icons.shopping_bag_rounded, size: 82, color: purple))),
         const SizedBox(height: 30),
-        const Text('Coisas incríveis\\nmerecem uma\\nsegunda história.',
+        const Text('Coisas incríveis\nmerecem uma\nsegunda história.',
           style: TextStyle(fontSize: 33, height: 1.12, fontWeight: FontWeight.w900, color: ink, letterSpacing: -1.1)),
         const SizedBox(height: 14),
         const Text('Entre na sua conta ou crie seu cadastro para anunciar, conversar e encontrar novos achados.',
@@ -189,41 +189,70 @@ class _EmailAuthScreenState extends State<EmailAuthScreen> {
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     setState(() { _busy = true; _error = null; });
+
     try {
       final auth = FirebaseAuth.instance;
+      UserCredential credential;
+
       if (_register) {
-        final credential = await auth.createUserWithEmailAndPassword(
-          email: _email.text.trim(), password: _password.text);
-        await credential.user?.updateDisplayName(_name.text.trim());
+        credential = await auth.createUserWithEmailAndPassword(
+          email: _email.text.trim(),
+          password: _password.text,
+        ).timeout(const Duration(seconds: 20));
       } else {
-        await auth.signInWithEmailAndPassword(email: _email.text.trim(), password: _password.text);
+        credential = await auth.signInWithEmailAndPassword(
+          email: _email.text.trim(),
+          password: _password.text,
+        ).timeout(const Duration(seconds: 20));
       }
-      final signedInUser = auth.currentUser;
-      String? profileWarning;
-      if (signedInUser != null) {
-        try {
-          await _saveUserProfile(signedInUser,
-              fallbackName: _register ? _name.text.trim() : null);
-        } on FirebaseException catch (e) {
-          debugPrint('Falha ao sincronizar perfil no Firestore: ${e.code} - ${e.message}');
-          profileWarning = 'Conta autenticada, mas não foi possível sincronizar o perfil. Verifique sua conexão e tente novamente.';
-        }
+
+      final signedInUser = credential.user;
+      if (signedInUser == null) {
+        throw FirebaseAuthException(
+          code: 'user-null',
+          message: 'O Firebase não retornou os dados da conta.',
+        );
       }
+
+      final name = _register ? _name.text.trim() : null;
+
+      // Do not hold the login screen open while updating the profile.
+      if (name != null && name.isNotEmpty) {
+        unawaited(signedInUser.updateDisplayName(name).catchError((Object e) {
+          debugPrint('Não foi possível atualizar o nome de exibição: $e');
+        }));
+      }
+
       if (!mounted) return;
-      Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const AppShell()), (_) => false);
-      if (profileWarning != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(profileWarning!)));
-        });
+      Navigator.pushAndRemoveUntil(
+        context,
+        MaterialPageRoute(builder: (_) => const AppShell()),
+        (_) => false,
+      );
+
+      // Firestore profile synchronization runs in the background.
+      unawaited(
+        _saveUserProfile(signedInUser, fallbackName: name)
+            .timeout(const Duration(seconds: 10))
+            .catchError((Object e) {
+          debugPrint('Falha ao sincronizar perfil no Firestore: $e');
+        }),
+      );
+    } on TimeoutException {
+      if (mounted) {
+        setState(() => _error =
+            'A conexão demorou mais que o esperado. Verifique a internet e tente novamente.');
       }
     } on FirebaseAuthException catch (e) {
       if (mounted) setState(() => _error = _friendlyError(e));
     } on FirebaseException catch (e) {
-      if (mounted) setState(() => _error = 'Erro no banco de dados: ' + e.code + ' - ' + (e.message ?? 'Verifique as regras do Firestore e a conexão.'));
+      if (mounted) {
+        setState(() => _error =
+            'Erro no Firebase: ${e.code} - ${e.message ?? 'Tente novamente.'}');
+      }
     } catch (e) {
-      debugPrint('Erro inesperado no acesso à conta: $e');
-      if (mounted) setState(() => _error = 'Falha ao concluir o acesso: $e');
+      debugPrint('Erro no acesso à conta: $e');
+      if (mounted) setState(() => _error = 'Não foi possível concluir: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
