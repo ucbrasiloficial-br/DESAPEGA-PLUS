@@ -543,6 +543,7 @@ class _SellPageState extends State<SellPage> {
   final List<XFile> photos = [];
   String category = 'Moda', condition = 'Usado';
   bool negotiable = true, busy = false;
+  String uploadStatus = '';
 
   @override void dispose() {
     title.dispose(); price.dispose(); description.dispose(); location.dispose();
@@ -565,38 +566,39 @@ class _SellPageState extends State<SellPage> {
   }
 
   Future<void> _publish() async {
+    if (busy) return;
+    final messenger = ScaffoldMessenger.of(context);
     final user = FirebaseAuth.instance.currentUser;
     final amount = _price(price.text);
+
     if (user == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Entre na sua conta para publicar um anúncio.')));
+      messenger.showSnackBar(const SnackBar(content: Text('Entre na sua conta para publicar um anúncio.')));
       return;
     }
     if (title.text.trim().isEmpty || amount <= 0 || location.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Informe título, preço válido e cidade.')));
+      messenger.showSnackBar(const SnackBar(content: Text('Informe título, preço válido e cidade.')));
       return;
     }
     if (photos.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Adicione pelo menos uma foto do produto.')));
+      messenger.showSnackBar(const SnackBar(content: Text('Adicione pelo menos uma foto do produto.')));
       return;
     }
 
-    setState(() => busy = true);
+    setState(() { busy = true; uploadStatus = 'Preparando anúncio...'; });
     try {
       final doc = FirebaseFirestore.instance.collection('listings').doc();
       final urls = <String>[];
       for (var i = 0; i < photos.length; i++) {
+        if (mounted) setState(() => uploadStatus = 'Enviando foto ${i + 1} de ${photos.length}...');
         final request = http.MultipartRequest(
           'POST',
           Uri.parse('https://api.cloudinary.com/v1_1/rrys4upu/image/upload'),
         );
         request.fields['upload_preset'] = 'desapega_upload';
         request.files.add(await http.MultipartFile.fromPath('file', photos[i].path));
+        final streamed = await request.send().timeout(const Duration(seconds: 45));
+        final response = await http.Response.fromStream(streamed).timeout(const Duration(seconds: 45));
 
-        final streamed = await request.send().timeout(const Duration(seconds: 60));
-        final response = await http.Response.fromStream(streamed);
         if (response.statusCode != 200 && response.statusCode != 201) {
           String details = 'Falha ao enviar a imagem.';
           try {
@@ -607,7 +609,6 @@ class _SellPageState extends State<SellPage> {
           } catch (_) {}
           throw Exception('Cloudinary (${response.statusCode}): $details');
         }
-
         final body = jsonDecode(response.body);
         final secureUrl = body is Map ? body['secure_url']?.toString() : null;
         if (secureUrl == null || !secureUrl.startsWith('https://')) {
@@ -616,10 +617,12 @@ class _SellPageState extends State<SellPage> {
         urls.add(secureUrl);
       }
 
+      if (mounted) setState(() => uploadStatus = 'Salvando anúncio...');
+      final sellerName = user.displayName ?? user.email?.split('@').first ?? 'Usuário';
       final data = <String, dynamic>{
         'id': doc.id,
         'sellerId': user.uid,
-        'sellerName': user.displayName ?? user.email?.split('@').first ?? 'Usuário',
+        'sellerName': sellerName,
         'sellerEmail': user.email,
         'title': title.text.trim(),
         'price': amount,
@@ -633,25 +636,29 @@ class _SellPageState extends State<SellPage> {
         'createdAt': FieldValue.serverTimestamp(),
         'updatedAt': FieldValue.serverTimestamp(),
       };
-      await doc.set(data);
+      await doc.set(data).timeout(const Duration(seconds: 25));
 
       final item = Listing(
         title.text.trim(), 'R\$ ${amount.toStringAsFixed(2).replaceAll('.', ',')}',
         category, location.text.trim(), '✨', lilac,
         isNew: condition == 'Novo', condition: condition,
-        description: description.text.trim(), seller: data['sellerName'] as String,
+        description: description.text.trim(), seller: sellerName,
         negotiable: negotiable, imageUrls: urls, id: doc.id);
+      if (!mounted) return;
       widget.onPublish(item);
       title.clear(); price.clear(); description.clear(); location.clear();
-      setState(() => photos.clear());
+      setState(() { photos.clear(); uploadStatus = ''; });
+    } on TimeoutException {
+      if (mounted) messenger.showSnackBar(const SnackBar(
+        content: Text('A operação demorou demais. Verifique a internet e tente publicar novamente.')));
     } on FirebaseException catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Firebase (${e.code}): ${e.message ?? 'Verifique Firestore e Storage.'}')));
+      if (mounted) messenger.showSnackBar(SnackBar(
+        content: Text('Firestore (${e.code}): ${e.message ?? 'Não foi possível salvar o anúncio.'}')));
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Não foi possível publicar: $e')));
+      if (mounted) messenger.showSnackBar(SnackBar(
+        content: Text('Não foi possível publicar: $e')));
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) setState(() { busy = false; uploadStatus = ''; });
     }
   }
 
@@ -719,7 +726,13 @@ class _SellPageState extends State<SellPage> {
       const SizedBox(height: 22),
       SizedBox(height: 54, child: FilledButton(
         onPressed: busy ? null : _publish,
-        child: busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+        child: busy
+          ? Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              const SizedBox(width: 19, height: 19, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)),
+              const SizedBox(width: 10),
+              Flexible(child: Text(uploadStatus.isEmpty ? 'Processando...' : uploadStatus,
+                maxLines: 1, overflow: TextOverflow.ellipsis)),
+            ])
           : const Text('Publicar anúncio', style: TextStyle(fontWeight: FontWeight.bold)))),
     ]));
 }
