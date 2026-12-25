@@ -1,11 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:http/http.dart' as http;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -587,12 +588,32 @@ class _SellPageState extends State<SellPage> {
       final doc = FirebaseFirestore.instance.collection('listings').doc();
       final urls = <String>[];
       for (var i = 0; i < photos.length; i++) {
-        final file = File(photos[i].path);
-        final ref = FirebaseStorage.instance.ref(
-          'listing_images/${user.uid}/${doc.id}_$i.jpg');
-        final task = await ref.putFile(
-          file, SettableMetadata(contentType: 'image/jpeg'));
-        urls.add(await task.ref.getDownloadURL());
+        final request = http.MultipartRequest(
+          'POST',
+          Uri.parse('https://api.cloudinary.com/v1_1/rrys4upu/image/upload'),
+        );
+        request.fields['upload_preset'] = 'desapega_upload';
+        request.files.add(await http.MultipartFile.fromPath('file', photos[i].path));
+
+        final streamed = await request.send().timeout(const Duration(seconds: 60));
+        final response = await http.Response.fromStream(streamed);
+        if (response.statusCode != 200 && response.statusCode != 201) {
+          String details = 'Falha ao enviar a imagem.';
+          try {
+            final body = jsonDecode(response.body);
+            details = body is Map && body['error'] is Map
+                ? (body['error']['message']?.toString() ?? details)
+                : details;
+          } catch (_) {}
+          throw Exception('Cloudinary (${response.statusCode}): $details');
+        }
+
+        final body = jsonDecode(response.body);
+        final secureUrl = body is Map ? body['secure_url']?.toString() : null;
+        if (secureUrl == null || !secureUrl.startsWith('https://')) {
+          throw Exception('O Cloudinary não retornou uma URL segura para a imagem.');
+        }
+        urls.add(secureUrl);
       }
 
       final data = <String, dynamic>{
