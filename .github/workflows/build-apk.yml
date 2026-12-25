@@ -8,7 +8,7 @@ on:
       - master
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -63,6 +63,21 @@ jobs:
           test -f pubspec.yaml
           test -f lib/main.dart
           rm -rf extracted
+
+      - name: Salvar código Flutter extraído no repositório
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git reset -- '*.zip'
+          if git diff --cached --quiet; then
+            echo "Nenhuma alteração de código para salvar."
+          else
+            git commit -m "chore: extrair projeto Flutter para a raiz"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
 
       - name: Gerar estrutura Android
         shell: bash
