@@ -196,8 +196,11 @@ class _EmailAuthScreenState extends State<EmailAuthScreen> {
       Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const AppShell()), (_) => false);
     } on FirebaseAuthException catch (e) {
       if (mounted) setState(() => _error = _friendlyError(e));
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Ocorreu um erro inesperado. Tente novamente.');
+    } on FirebaseException catch (e) {
+      if (mounted) setState(() => _error = 'Erro no banco de dados: ' + e.code + ' - ' + (e.message ?? 'Verifique as regras do Firestore e a conexão.'));
+    } catch (e) {
+      debugPrint('Erro inesperado no acesso à conta: $e');
+      if (mounted) setState(() => _error = 'Falha ao concluir o acesso: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
